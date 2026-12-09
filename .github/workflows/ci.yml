@@ -1,0 +1,199 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  TRIVY_VERSION: v0.69.3
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # 1. Build and unit tests
+  test:
+    name: Build and unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm test -- --ci
+
+  # 2. Static analysis
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+
+  # 3a. Security scan of the dependencies (package-lock.json) and of the
+  #     repository for leaked secrets. Fails on CRITICAL findings.
+  dependency-scan:
+    name: Dependency and secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Report (HIGH and CRITICAL, does not fail)
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+      - name: Gate (fails on CRITICAL)
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-setup-trivy: true
+
+  # 3b + 4. Build the image, scan it, push it with the commit SHA as tag.
+  #         Pull requests build and scan but never push.
+  image:
+    name: Image build, scan and push
+    needs: [test, lint, dependency-scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          docker build \
+            --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
+            --label org.opencontainers.image.revision=${{ github.sha }} \
+            -t "$IMAGE:${{ github.sha }}" .
+
+      - name: Scan image (fails on CRITICAL)
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+      - name: Image gate
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-setup-trivy: true
+
+      - name: Log in to GHCR
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push (immutable tag = commit SHA)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: docker push "$IMAGE:${{ github.sha }}"
+
+  # 5. Automated deployment to the dev environment.
+  #    Terraform creates the kind cluster and the dev namespace, then the
+  #    image pushed above is deployed with kustomize and smoke-tested.
+  deploy-dev:
+    name: Deploy to dev
+    needs: image
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Provision cluster (Terraform)
+        run: |
+          terraform -chdir=infra/cluster init -input=false
+          terraform -chdir=infra/cluster apply -input=false -auto-approve
+
+      - name: Provision dev namespace (Terraform)
+        run: |
+          terraform -chdir=infra/envs/dev init -input=false
+          terraform -chdir=infra/envs/dev apply -input=false -auto-approve
+
+      - name: Pull the image from GHCR and load it into the cluster
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull "$IMAGE:${{ github.sha }}"
+          kind load docker-image "$IMAGE:${{ github.sha }}" --name project-devops
+
+      - name: Deploy
+        run: |
+          cd k8s/overlays/dev
+          kustomize edit set image "$IMAGE=$IMAGE:${{ github.sha }}"
+          kubectl apply -k .
+          kubectl -n dev annotate deployment/myapp --overwrite \
+            kubernetes.io/change-cause="commit ${{ github.sha }} run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          kubectl -n dev rollout status deployment/myapp --timeout=180s
+
+      - name: Smoke test
+        run: |
+          kubectl -n dev port-forward svc/myapp 8080:80 >/dev/null 2>&1 &
+          sleep 3
+          curl -fsS http://localhost:8080/health
+          curl -fsS http://localhost:8080/metrics | grep -q http_requests_total
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Deployed to dev"
+            echo "Image: \`$IMAGE:${{ github.sha }}\`"
+            echo '```'
+            kubectl -n dev get deploy,pods,svc -o wide || true
+            kubectl -n dev rollout history deployment/myapp || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dump state on failure
+        if: failure()
+        run: |
+          kubectl -n dev describe deployment/myapp || true
+          kubectl -n dev get events --sort-by=.lastTimestamp || true
+          kubectl -n dev logs -l app=myapp --tail=50 || true
