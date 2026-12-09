@@ -1,0 +1,81 @@
+name: Terraform
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: fmt and validate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [cluster, envs/dev, envs/staging, envs/prod, preview]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Format check
+        run: terraform fmt -check -recursive infra
+      - name: Init
+        run: terraform -chdir=infra/${{ matrix.dir }} init -backend=false -input=false
+      - name: Validate
+        run: terraform -chdir=infra/${{ matrix.dir }} validate
+
+  # The kubernetes provider needs a cluster to plan against, so the job
+  # plans the cluster, creates it, then plans every environment on it.
+  plan:
+    name: plan
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Plan cluster
+        run: |
+          terraform -chdir=infra/cluster init -input=false
+          terraform -chdir=infra/cluster plan -input=false -no-color -out=tfplan | tee plan-cluster.txt
+
+      - name: Create cluster (needed to plan the namespaces)
+        run: terraform -chdir=infra/cluster apply -input=false tfplan
+
+      - name: Plan environments
+        run: |
+          for env in dev staging prod; do
+            terraform -chdir=infra/envs/$env init -input=false
+            terraform -chdir=infra/envs/$env plan -input=false -no-color | tee plan-$env.txt
+          done
+
+      - name: Upload plans
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plans
+          path: plan-*.txt
+
+  security:
+    name: IaC scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy config scan
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          version: v0.69.3
+          scan-type: config
+          scan-ref: infra
+          severity: HIGH,CRITICAL
+          exit-code: "1"
