@@ -83,7 +83,12 @@ jobs:
       - name: Destroy preview environment
         if: always()
         run: |
-          terraform -chdir=infra/preview destroy -input=false -auto-approve \
-            -var="pr_number=$PR" || true
-          terraform -chdir=infra/cluster destroy -input=false -auto-approve
+          # Only destroy what was actually created (a step may have failed before init).
+          if [ -d infra/preview/.terraform ]; then
+            terraform -chdir=infra/preview destroy -input=false -auto-approve \
+              -var="pr_number=$PR" || true
+          fi
+          if [ -d infra/cluster/.terraform ]; then
+            terraform -chdir=infra/cluster destroy -input=false -auto-approve
+          fi
           echo "Preview pr-$PR destroyed" >> "$GITHUB_STEP_SUMMARY"
