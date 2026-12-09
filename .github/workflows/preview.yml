@@ -1,0 +1,89 @@
+name: Preview environment
+
+# Ephemeral environment for every pull request:
+# create (Terraform) -> deploy -> test -> destroy (Terraform), all automatic.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Number used for the namespace (pr-<n>)"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  PR: ${{ github.event.pull_request.number || inputs.pr_number }}
+  IMAGE: ghcr.io/${{ github.repository }}
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Build image
+        run: docker build -t "$IMAGE:pr-$PR-${{ github.sha }}" .
+
+      - name: Create cluster
+        run: |
+          terraform -chdir=infra/cluster init -input=false
+          terraform -chdir=infra/cluster apply -input=false -auto-approve
+          kind load docker-image "$IMAGE:pr-$PR-${{ github.sha }}" --name project-devops
+
+      - name: Create preview environment pr-${{ env.PR }}
+        run: |
+          terraform -chdir=infra/preview init -input=false -backend-config="path=state/pr-$PR.tfstate"
+          terraform -chdir=infra/preview apply -input=false -auto-approve \
+            -var="pr_number=$PR" \
+            -var="owner=${{ github.actor }}" \
+            -var="expires=$(date -u -d '+2 days' +%F)"
+
+      - name: Deploy
+        run: |
+          # Throwaway overlay on top of k8s/base, only for this run.
+          mkdir -p k8s/overlays/_preview
+          cd k8s/overlays/_preview
+          cat > kustomization.yaml <<YAML
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../../base
+          YAML
+          kustomize edit set namespace "pr-$PR"
+          kustomize edit set image "$IMAGE=$IMAGE:pr-$PR-${{ github.sha }}"
+          kubectl apply -k .
+          kubectl -n "pr-$PR" rollout status deployment/myapp --timeout=180s
+
+      - name: Smoke test
+        run: |
+          kubectl -n "pr-$PR" port-forward svc/myapp 8080:80 >/dev/null 2>&1 &
+          sleep 3
+          curl -fsS http://localhost:8080/health
+          curl -fsS http://localhost:8080/metrics | grep -q http_requests_total
+          echo "Preview pr-$PR is healthy" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dump state on failure
+        if: failure()
+        run: |
+          kubectl -n "pr-$PR" get all || true
+          kubectl -n "pr-$PR" get events --sort-by=.lastTimestamp || true
+          kubectl -n "pr-$PR" logs -l app=myapp --tail=50 || true
+
+      - name: Destroy preview environment
+        if: always()
+        run: |
+          terraform -chdir=infra/preview destroy -input=false -auto-approve \
+            -var="pr_number=$PR" || true
+          terraform -chdir=infra/cluster destroy -input=false -auto-approve
+          echo "Preview pr-$PR destroyed" >> "$GITHUB_STEP_SUMMARY"
