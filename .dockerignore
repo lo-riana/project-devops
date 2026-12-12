@@ -1,0 +1,13 @@
+.git
+.github
+**/node_modules
+**/coverage
+.env*
+*.pem
+*.key
+infra
+docs
+k8s
+monitoring
+app/tests
+*.md
