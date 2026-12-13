@@ -1,0 +1,24 @@
+﻿apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: myapp-traffic-alerts
+  labels:
+    release: monitoring   # selected by the kube-prometheus-stack Prometheus
+spec:
+  groups:
+    - name: myapp.traffic
+      rules:
+        - alert: TrafficDropped
+          # Symptom-based: user-facing traffic fell to ~0 while it was flowing 15 minutes ago.
+          # /metrics (scrapes), /health and /ready (probes) are excluded: they never stop.
+          expr: |
+            (sum(rate(http_requests_total{route!~"/metrics|/health|/ready"}[5m])) or vector(0)) < 0.05
+            and
+            sum(rate(http_requests_total{route!~"/metrics|/health|/ready"}[5m] offset 15m)) > 0.2
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "myapp traffic dropped to almost zero"
+            description: "User-facing request rate is below 0.05 req/s for 5 minutes, after being above 0.2 req/s 15 minutes ago. The app may be unreachable (ingress/service/readiness) even if the pods look healthy."
+            runbook_url: "https://github.com/lo-riana/project-devops/blob/main/docs/runbook.md#traffic-drop"
