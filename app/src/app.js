@@ -1,5 +1,6 @@
-const express = require("express");
+﻿const express = require("express");
 const client = require("prom-client");
+const db = require("./db");
 
 const app = express();
 
@@ -43,8 +44,44 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use(express.json());
+
+// Liveness: the process is up. Never touches the database.
 app.get("/health", (req, res) => res.send("OK"));
 app.get("/version", (req, res) => res.send("v2"));
+
+// Readiness: the app can serve traffic only if the database answers.
+app.get("/ready", async (req, res) => {
+  try {
+    await db.ping();
+    res.send("READY");
+  } catch (err) {
+    db.logError("readiness check failed", err);
+    res.status(503).json({ status: "not ready", reason: "database unavailable" });
+  }
+});
+
+app.get("/items", async (req, res) => {
+  try {
+    res.json(await db.listItems());
+  } catch (err) {
+    db.logError("listing items failed", err);
+    res.status(503).json({ error: "database unavailable" });
+  }
+});
+
+app.post("/items", async (req, res) => {
+  const name = req.body && req.body.name;
+  if (typeof name !== "string" || name.trim() === "" || name.length > 100) {
+    return res.status(400).json({ error: "name must be a non-empty string (max 100 chars)" });
+  }
+  try {
+    res.status(201).json(await db.createItem(name.trim()));
+  } catch (err) {
+    db.logError("creating item failed", err);
+    res.status(503).json({ error: "database unavailable" });
+  }
+});
 
 // Endpoint lent : delai aleatoire jusqu'a 2 s
 app.get("/slow", (req, res) => {
