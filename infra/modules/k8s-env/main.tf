@@ -59,13 +59,23 @@ resource "random_password" "api_key" {
   special = false
 }
 
+# Database password, generated the same way. PostgreSQL reads it on its first
+# start (POSTGRES_PASSWORD) and the app gets the full connection string
+# (DATABASE_URL), see k8s/base. No special characters, so the URL needs no escaping.
+resource "random_password" "db" {
+  length  = 32
+  special = false
+}
+
 resource "kubernetes_secret" "app" {
   metadata {
     name      = var.app_secret_name
     namespace = kubernetes_namespace.this.metadata[0].name
   }
   data = {
-    API_KEY = random_password.api_key.result
+    API_KEY           = random_password.api_key.result
+    POSTGRES_PASSWORD = random_password.db.result
+    DATABASE_URL      = "postgres://${var.db_user}:${random_password.db.result}@${var.db_host}:5432/${var.db_name}"
   }
   type = "Opaque"
 }

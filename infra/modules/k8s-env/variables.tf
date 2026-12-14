@@ -37,3 +37,21 @@ variable "app_secret_name" {
   type        = string
   default     = "myapp-secret"
 }
+
+variable "db_user" {
+  description = "PostgreSQL user, must match POSTGRES_USER in k8s/base/configmap.yaml."
+  type        = string
+  default     = "myapp"
+}
+
+variable "db_name" {
+  description = "PostgreSQL database, must match POSTGRES_DB in k8s/base/configmap.yaml."
+  type        = string
+  default     = "myapp"
+}
+
+variable "db_host" {
+  description = "Name of the PostgreSQL Service in the namespace (k8s/base/postgres.yaml)."
+  type        = string
+  default     = "postgres"
+}

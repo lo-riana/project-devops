@@ -24,7 +24,8 @@ The `k8s-env` module creates, for one environment:
 - the namespace, labelled with `env`, `owner` and `app.kubernetes.io/managed-by=terraform`
 - a ResourceQuota that caps pods, CPU and memory
 - a LimitRange that gives default requests and limits to containers that declare none
-- the `myapp-secret` Secret with a random `API_KEY`
+- the `myapp-secret` Secret with a random `API_KEY`, a random `POSTGRES_PASSWORD` and the
+  matching `DATABASE_URL` (`postgres://myapp:<password>@postgres:5432/myapp`)
 
 Terraform generates the API key, so it is never written in the repository. It is
 stored in the Terraform state and in the cluster, and nowhere else.
