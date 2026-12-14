@@ -1,0 +1,24 @@
+# Only the application pods may open a connection to the database.
+# Enforced when the cluster network plugin supports NetworkPolicy
+# (kindnet in recent kind versions, Calico, Cilium, the managed clouds).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-allow-myapp
+  labels:
+    app: postgres
+    app.kubernetes.io/part-of: project-devops
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: myapp
+      ports:
+        - protocol: TCP
+          port: 5432

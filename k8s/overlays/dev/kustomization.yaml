@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The dev namespace is created by Terraform (infra/envs/dev), together with
+# the Secret myapp-secret.
+namespace: dev
+
+resources:
+  - ../../base
+
+labels:
+  - pairs:
+      env: dev
+    includeSelectors: false
+
+# The image tag is written here by the pipeline at deploy time (commit SHA):
+#   kustomize edit set image ghcr.io/lo-riana/project-devops=ghcr.io/lo-riana/project-devops:<sha>
+# To deploy by hand, see k8s/README.md.

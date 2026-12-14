@@ -1,0 +1,112 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: myapp
+  labels:
+    app: myapp
+    app.kubernetes.io/name: myapp
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: project-devops
+spec:
+  replicas: 2
+  # Old ReplicaSets kept for `kubectl rollout history` / `kubectl rollout undo`.
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: myapp
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # One extra pod during a rollout, never fewer ready pods than replicas.
+      # This also fits the namespace quota (preview: 4 pods = 3 app + 1 postgres).
+      maxSurge: 1
+      maxUnavailable: 0
+  # A new pod must stay ready 5 s before the rollout continues.
+  minReadySeconds: 5
+  template:
+    metadata:
+      labels:
+        app: myapp
+        app.kubernetes.io/name: myapp
+        app.kubernetes.io/component: api
+        app.kubernetes.io/part-of: project-devops
+    spec:
+      # The app never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # Numeric uid of the "node" user of the image (USER node in the Dockerfile).
+        # It must be numeric, otherwise the kubelet cannot check runAsNonRoot.
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      # Spread the replicas on different nodes when possible.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: myapp
+      containers:
+        - name: myapp
+          # No tag here: the pipeline sets the commit SHA with
+          # `kustomize edit set image` (see docs/pipeline.md).
+          image: ghcr.io/lo-riana/project-devops
+          # The CI loads the image into kind with `kind load`: never pull it again.
+          imagePullPolicy: IfNotPresent
+          ports:
+            # Named port: used by the Service (targetPort) and the ServiceMonitor.
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: myapp-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: myapp-secret
+                  key: DATABASE_URL
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: myapp-secret
+                  key: API_KEY
+          # Liveness: is the process alive? /health never touches the database,
+          # so a database outage does not restart the pods for nothing.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # Readiness: can the pod serve traffic? /ready checks the database.
+          # A pod that fails it is removed from the Service endpoints.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            # The database client gives up after 2 s (connectionTimeoutMillis).
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 200m
+              memory: 192Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
