@@ -1,0 +1,31 @@
+# Non-secret configuration. Secret values (passwords, DATABASE_URL, API_KEY)
+# are in the Secret myapp-secret created by Terraform.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: myapp-config
+  labels:
+    app: myapp
+    app.kubernetes.io/name: myapp
+    app.kubernetes.io/part-of: project-devops
+data:
+  PORT: "3000"
+  NODE_ENV: "production"
+---
+# PostgreSQL settings. POSTGRES_USER and POSTGRES_DB must match the user and
+# database written in DATABASE_URL by Terraform (variables db_user and db_name
+# of infra/modules/k8s-env, both "myapp").
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-config
+  labels:
+    app: postgres
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/part-of: project-devops
+data:
+  POSTGRES_USER: "myapp"
+  POSTGRES_DB: "myapp"
+  # Data in a subfolder of the volume: the volume root can contain files
+  # (lost+found) that make initdb refuse to start.
+  PGDATA: "/var/lib/postgresql/data/pgdata"

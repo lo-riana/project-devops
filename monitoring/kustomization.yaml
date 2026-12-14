@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Objects read by the monitoring stack. Apply them after the Helm charts
+# (they need the Prometheus Operator CRDs): kubectl apply -k monitoring/
+namespace: monitoring
+
+resources:
+  - servicemonitor.yaml
+  - alerts-slo.yaml
+  - alerts-traffic.yaml
+
+# Grafana dashboard, loaded by the Grafana sidecar thanks to the label.
+configMapGenerator:
+  - name: myapp-dashboard
+    files:
+      - dashboards/myapp-golden-signals.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

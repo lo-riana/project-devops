@@ -1,0 +1,126 @@
+# SLO, recording rules and symptom-based alerts for myapp.
+# The SLO and the thresholds are explained in monitoring/README.md.
+#
+# "User-facing requests" = every route except /metrics (Prometheus scrapes),
+# /health and /ready (Kubernetes probes): those run all the time and would
+# hide what users actually see.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: myapp-slo-alerts
+  labels:
+    release: monitoring   # selected by the kube-prometheus-stack Prometheus
+spec:
+  groups:
+    # ------------------------------------------------------------------
+    # Recording rules: error ratio of user-facing requests over several
+    # windows, per namespace. Used by the alerts and the dashboard.
+    # ------------------------------------------------------------------
+    - name: myapp.slo.recording
+      interval: 30s
+      rules:
+        - record: myapp:http_requests:rate5m
+          expr: sum by (namespace) (rate(http_requests_total{job="myapp", route!~"/metrics|/health|/ready"}[5m]))
+
+        - record: myapp:http_errors_per_request:ratio_rate5m
+          expr: |
+            sum by (namespace) (rate(http_requests_total{job="myapp", route!~"/metrics|/health|/ready", status=~"5.."}[5m]))
+            /
+            sum by (namespace) (rate(http_requests_total{job="myapp", route!~"/metrics|/health|/ready"}[5m]))
+        - record: myapp:http_errors_per_request:ratio_rate30m
+          expr: |
+            sum by (namespace) (rate(http_requests_total{job="myapp", route!~"/metrics|/health|/ready", status=~"5.."}[30m]))
+            /
+            sum by (namespace) (rate(http_requests_total{job="myapp", route!~"/metrics|/health|/ready"}[30m]))
+        - record: myapp:http_errors_per_request:ratio_rate1h
+          expr: |
+            sum by (namespace) (rate(http_requests_total{job="myapp", route!~"/metrics|/health|/ready", status=~"5.."}[1h]))
+            /
+            sum by (namespace) (rate(http_requests_total{job="myapp", route!~"/metrics|/health|/ready"}[1h]))
+        - record: myapp:http_errors_per_request:ratio_rate6h
+          expr: |
+            sum by (namespace) (rate(http_requests_total{job="myapp", route!~"/metrics|/health|/ready", status=~"5.."}[6h]))
+            /
+            sum by (namespace) (rate(http_requests_total{job="myapp", route!~"/metrics|/health|/ready"}[6h]))
+
+        - record: myapp:http_request_duration_seconds:p95_5m
+          expr: |
+            histogram_quantile(0.95,
+              sum by (namespace, le) (rate(http_request_duration_seconds_bucket{job="myapp", route!~"/metrics|/health|/ready"}[5m])))
+
+    # ------------------------------------------------------------------
+    # Alerts. All of them describe what a user sees (errors, slowness,
+    # service unavailable), not a cause (CPU, memory...).
+    # ------------------------------------------------------------------
+    - name: myapp.alerts
+      rules:
+        # Name and threshold used by docs/runbook.md (scenario 2).
+        - alert: HighErrorRate
+          expr: |
+            myapp:http_errors_per_request:ratio_rate5m > 0.10
+            and on (namespace)
+            myapp:http_requests:rate5m > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "myapp: more than 10% of requests fail in {{ $labels.namespace }}"
+            description: "{{ $value | humanizePercentage }} of user-facing requests returned a 5xx over the last 5 minutes (threshold 10%)."
+            runbook_url: "https://github.com/lo-riana/project-devops/blob/main/docs/runbook.md#2-high-error-rate-after-a-release"
+
+        - alert: HighLatency
+          expr: |
+            myapp:http_request_duration_seconds:p95_5m > 0.5
+            and on (namespace)
+            myapp:http_requests:rate5m > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "myapp: slow responses in {{ $labels.namespace }}"
+            description: "95th percentile latency is {{ $value | humanizeDuration }} (objective: under 500 ms)."
+            runbook_url: "https://github.com/lo-riana/project-devops/blob/main/docs/runbook.md"
+
+        # Availability: no pod can serve traffic (for example the database is
+        # down and every pod fails its readiness probe).
+        - alert: MyappUnavailable
+          expr: |
+            kube_deployment_status_replicas_available{deployment="myapp"} == 0
+            and on (namespace)
+            kube_deployment_spec_replicas{deployment="myapp"} > 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "myapp has no available pod in {{ $labels.namespace }}"
+            description: "The Service myapp has no ready pod behind it: every request fails. Check /ready and the database."
+            runbook_url: "https://github.com/lo-riana/project-devops/blob/main/docs/runbook.md#1-database-unavailable"
+
+        # SLO burn-rate alerts (multi-window, from the Google SRE workbook).
+        # SLO: 99% of user-facing requests succeed -> error budget = 1%.
+        # Fast burn: at 14.4x the budget, 2% of the 30-day budget is gone in 1 hour.
+        - alert: ErrorBudgetBurnFast
+          expr: |
+            myapp:http_errors_per_request:ratio_rate1h > (14.4 * 0.01)
+            and on (namespace)
+            myapp:http_errors_per_request:ratio_rate5m > (14.4 * 0.01)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "myapp is burning its error budget fast in {{ $labels.namespace }}"
+            description: "Error ratio above 14.4% over 1h and 5m. At this rate the 30-day error budget (1%) is gone in about 2 days."
+            runbook_url: "https://github.com/lo-riana/project-devops/blob/main/docs/runbook.md#2-high-error-rate-after-a-release"
+        # Slow burn: at 6x the budget, 5% of the 30-day budget is gone in 6 hours.
+        - alert: ErrorBudgetBurnSlow
+          expr: |
+            myapp:http_errors_per_request:ratio_rate6h > (6 * 0.01)
+            and on (namespace)
+            myapp:http_errors_per_request:ratio_rate30m > (6 * 0.01)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "myapp error budget is burning in {{ $labels.namespace }}"
+            description: "Error ratio above 6% over 6h and 30m. At this rate the 30-day error budget (1%) is gone in 5 days."
+            runbook_url: "https://github.com/lo-riana/project-devops/blob/main/docs/runbook.md#2-high-error-rate-after-a-release"

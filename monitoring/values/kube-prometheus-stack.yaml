@@ -1,0 +1,50 @@
+# Values for prometheus-community/kube-prometheus-stack (release "monitoring",
+# namespace "monitoring"). Installed by monitoring/install.sh.
+# Prometheus + Alertmanager + Grafana + kube-state-metrics + node-exporter.
+
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 7d
+    # Pick up every ServiceMonitor / PrometheusRule of the cluster,
+    # not only the ones created by this Helm release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        memory: 1Gi
+
+grafana:
+  # No password in Git: the chart generates one and stores it in the Secret
+  # monitoring-grafana (see monitoring/README.md to read it).
+  sidecar:
+    dashboards:
+      enabled: true
+      # Loads every ConfigMap with this label (monitoring/dashboards/*).
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      access: proxy
+      url: http://loki.monitoring.svc.cluster.local:3100
+      jsonData:
+        maxLines: 1000
+
+# kind does not expose these control-plane components to Prometheus:
+# their targets would always be down and fire useless alerts.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false

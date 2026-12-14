@@ -64,5 +64,5 @@ manifests. Changing one of them means changing it everywhere.
 | Image name in `k8s/base` | `ghcr.io/lo-riana/project-devops` |
 | Deployment and Service | both named `myapp`, Service on port 80 |
 | Endpoints | `/health` returns 200, `/metrics` exposes `http_requests_total` |
-| Secret | `myapp-secret` with key `API_KEY` (created by Terraform, not by kustomize) |
+| Secret | `myapp-secret` with keys `API_KEY`, `POSTGRES_PASSWORD`, `DATABASE_URL` (created by Terraform, not by kustomize) |
 | Dev overlay | `k8s/overlays/dev`, namespace `dev` |
