@@ -1,0 +1,23 @@
+# Tells Prometheus to scrape /metrics of every Service labelled app=myapp,
+# in any namespace (dev, staging, prod, pr-<n>). The scraped series get a
+# "namespace" label, used by the dashboard and the alerts.
+#
+# This object lives in monitoring/ and not in k8s/base: it needs the
+# Prometheus Operator CRDs, which the CI cluster does not install.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: myapp
+  labels:
+    release: monitoring
+spec:
+  namespaceSelector:
+    any: true
+  selector:
+    matchLabels:
+      app: myapp
+  endpoints:
+    - port: http          # named port of the Service myapp
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
