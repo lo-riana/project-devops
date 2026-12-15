@@ -21,4 +21,4 @@ spec:
           annotations:
             summary: "myapp traffic dropped to almost zero"
             description: "User-facing request rate is below 0.05 req/s for 5 minutes, after being above 0.2 req/s 15 minutes ago. The app may be unreachable (ingress/service/readiness) even if the pods look healthy."
-            runbook_url: "https://github.com/lo-riana/project-devops/blob/main/docs/runbook.md#traffic-drop"
+            runbook_url: "https://github.com/lo-riana/project-devops/blob/main/docs/runbook.md#3-traffic-drop"

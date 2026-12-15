@@ -1,4 +1,4 @@
-﻿# Runbook
+# Runbook
 
 Operational procedures for `myapp` (Node.js service + PostgreSQL). Each scenario follows the same structure: symptom, impact, detection, diagnosis, mitigation, verification.
 
@@ -28,13 +28,13 @@ curl -s http://localhost:8080/ready
 ```bash
 kubectl get pods -n dev                       # is the postgres pod Running / Ready?
 kubectl describe pod -l app=postgres -n dev   # events: OOMKilled, CrashLoopBackOff, volume errors
-kubectl logs deploy/postgres -n dev --tail=50 # database errors
+kubectl logs statefulset/postgres -n dev --tail=50 # database errors
 kubectl get secret myapp-secret -n dev        # does the secret exist? (never print its content in tickets)
 ```
 Common causes: the database pod crashed or was evicted, a wrong `DATABASE_URL` after a configuration change, a missing or broken volume.
 
 **Mitigation**
-1. If the pod is crashed or stuck: `kubectl rollout restart deploy/postgres -n dev` (use `statefulset/postgres` if the manifest uses a StatefulSet).
+1. If the pod is crashed or stuck: `kubectl rollout restart statefulset/postgres -n dev` (the database is a StatefulSet; its data volume is kept).
 2. If the configuration is wrong: restore the previous Secret/ConfigMap value, then `kubectl rollout restart deploy/myapp -n dev`.
 3. Do not restart the application pods first: they recover on their own once the database answers.
 
