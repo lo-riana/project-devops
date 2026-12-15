@@ -5,6 +5,13 @@ stores items in PostgreSQL. The work is in the operations around it: a CI/CD pip
 a hardened container image, a Kubernetes deployment, infrastructure as code with
 Terraform, monitoring with alerts and an SLO, and a documented incident.
 
+## Video demo
+
+[Watch the demo on Google Drive](https://drive.google.com/file/d/1E9qyw-hMvd7OMahUB1NZoIlJtB1pqSZX/view?usp=sharing)
+(6 min 39, no sound, English captions). It shows a pipeline run, the deployment on
+Kubernetes, the Grafana dashboard, a Loki log query and an alert firing during the
+injected incident.
+
 ## Architecture
 
 ```mermaid
