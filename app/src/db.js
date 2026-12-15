@@ -1,4 +1,4 @@
-﻿const { Pool } = require("pg");
+const { Pool } = require("pg");
 
 let pool;
 let schemaReady;
@@ -48,8 +48,12 @@ function ensureSchema() {
   return schemaReady;
 }
 
+// Readiness must exercise the same table and columns that /items uses. A bare
+// "SELECT 1" stays green when a release ships a broken query, so a rolling
+// update would replace healthy pods with broken ones.
 async function ping() {
-  await getPool().query("SELECT 1");
+  await ensureSchema();
+  await getPool().query("SELECT id, name, created_at FROM items LIMIT 1");
 }
 
 async function listItems() {
